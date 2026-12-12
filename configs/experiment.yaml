@@ -1,0 +1,31 @@
+experiment:
+  id: experiment_001
+  title: ""
+  research_question: ""
+  hypothesis: ""
+  objective: ""
+  method: ""
+
+  model:
+    architecture: ""
+    parameters: {}
+
+  dataset:
+    name: ""
+    source: ""
+    preprocessing: ""
+
+  training:
+    epochs: 10
+    learning_rate: 0.001
+    batch_size: 32
+    random_seed: 42
+
+  evaluation:
+    metrics: []
+    baselines: []
+
+  compute:
+    device: auto
+
+  notes: ""
