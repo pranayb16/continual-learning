@@ -1,31 +1,40 @@
 experiment:
-  id: experiment_001
-  title: ""
-  research_question: ""
-  hypothesis: ""
-  objective: ""
-  method: ""
+  id: mnist_resnet18
+  output_dir: outputs/runs
 
-  model:
-    architecture: ""
-    parameters: {}
+  tracking:
+    enabled: true
+    database: outputs/mlflow.db
+    experiment_name: mnist_resnet18
 
   dataset:
-    name: ""
-    source: ""
-    preprocessing: ""
+    target: src.datasets.mnist.get_mnist_loaders
+    parameters:
+      data_dir: data/raw
+      batch_size: 32
+      train_limit: 128
+      test_limit: 64
+      seed: 42
+
+  model:
+    target: src.architectures.cnn.resnet18.ResNet18
+    parameters:
+      num_classes: 10
+
+  loss:
+    target: torch.nn.CrossEntropyLoss
+
+  optimizer:
+    target: torch.optim.Adam
+    parameters:
+      lr: 0.001
+
+  metrics:
+    accuracy: src.evaluation.metrics.classification_accuracy
 
   training:
-    epochs: 10
-    learning_rate: 0.001
-    batch_size: 32
+    epochs: 1
     random_seed: 42
-
-  evaluation:
-    metrics: []
-    baselines: []
 
   compute:
     device: auto
-
-  notes: ""

@@ -1,7 +1,5 @@
 torch
+torchvision
 numpy
-matplotlib
-scikit-learn
 pyyaml
-tqdm
-jupyter
+mlflow

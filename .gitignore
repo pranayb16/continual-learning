@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/raw/
+outputs/runs/
+outputs/mlruns/
+outputs/mlflow.db
+outputs/mlflow.db-*
+outputs/mlartifacts/
+mlruns/

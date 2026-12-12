@@ -1,11 +1,13 @@
 # Experiment Outputs
 
-Each experiment run should have its own directory.
+Each invocation of `scripts/run_experiment.py` creates a unique directory in
+`runs/`. Each run contains:
 
-- runs/: experiment summaries and run metadata
-- checkpoints/: saved model weights
-- metrics/: evaluation results
-- logs/: training and execution logs
+- `config.yaml`: the exact configuration used
+- `run.log`: timestamps, progress, and any errors
+- `metrics.csv`: one row of training and test metrics per epoch
+- `summary.json`: final metrics and run metadata
+- `checkpoint.pt`: model and optimizer state for the final epoch
 
-Keep generated outputs separate from research source code.
-Back up important results outside temporary cloud storage.
+The `runs/` directory is ignored by Git. Copy important results elsewhere for
+long-term storage.
