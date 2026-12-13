@@ -1,0 +1,8 @@
+extends: ../base.yaml
+
+experiment:
+  environment: research
+  dataset:
+    parameters:
+      train_size: 55000
+      validation_size: 5000

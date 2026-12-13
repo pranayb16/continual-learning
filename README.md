@@ -1,61 +1,125 @@
-# Continual learning experiments
+# Continual-learning experiment foundation
 
-Install dependencies with `pip install -r requirements.txt`, then run:
+This repository currently provides a configuration-driven ResNet-18/MNIST training
+foundation. The training pipeline is intentionally model- and dataset-agnostic; future
+continual-learning algorithms are outside the current setup.
+
+## Architecture
+
+- `configs/base.yaml` contains common component and runtime settings.
+- `configs/environments/*.yaml` inherit the base and override environment-specific values.
+- `src/components.py` constructs datasets, models, losses, optimizers, and schedulers from
+  dotted targets, so adding a component does not change the runner.
+- `src/datasets/` owns reproducible dataset preparation. MNIST uses stratified,
+  non-overlapping train/validation samples and keeps its official test split separate.
+- `src/training.py` contains only the model-agnostic epoch and training loops.
+- `src/runtime.py` owns random seeding, CPU/MPS/CUDA selection, and runtime metadata.
+- `src/storage.py` owns run artifacts and checkpoints.
+- `src/tracking.py` hides MLflow behind a small tracking interface.
+- `scripts/run_experiment.py` composes those interfaces; it does not contain a
+  model- or dataset-specific branch.
+- `scripts/evaluate.py` loads a completed run and evaluates its stored model on the
+  official test split without retraining.
+
+Previously, the single runner also implemented configuration validation, device
+selection, training, MLflow calls, artifact storage, and checkpointing. MNIST limits
+were unstratified, train/test were the only splits, CUDA/CPU were the only devices,
+and checkpoints could not resume. Those responsibilities are now separated.
+
+## Install
+
+Use Python 3.11 or 3.12, then install the shared dependencies:
 
 ```bash
-python scripts/run_experiment.py --config configs/experiment.yaml
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-The example config runs one small MNIST/ResNet-18 experiment. It downloads MNIST
-to `data/raw/` if needed. Remove `train_limit` and `test_limit` and increase
-`training.epochs` for a full dataset run. Each run creates a unique directory
-under `outputs/runs/` containing `config.yaml`, `run.log`, `metrics.csv`,
-`summary.json`, and `checkpoint.pt`.
+All configured relative paths are resolved after the runner moves to the repository
+root, so the same checkout works locally, in Colab, or on a cloud GPU machine.
 
-## View results in MLflow
+## Configuration hierarchy
 
-The example config enables MLflow tracking. Run the experiment, then start the
-MLflow UI from the repository root in another terminal:
+The `extends` key performs a recursive mapping merge:
+
+```text
+configs/base.yaml
+├── environments/development.yaml  (1,000 train, 1,000 validation, 3 epochs, batch 32)
+├── environments/exploration.yaml  (5,000 train, 1,000 validation, 5 epochs)
+└── environments/research.yaml     (55,000 train, 5,000 validation)
+```
+
+Exploration inherits the configurable batch size from the base. Research inherits its
+configurable epoch count, batch size, and seed from the base. Change those values in a
+profile when a research run needs different settings; training code never changes.
+`configs/experiment.yaml` remains a backward-compatible alias for development.
+
+The loader validates required components, training/checkpoint settings, tracking
+settings, metrics, and device values before creating a run. Component-specific input
+checks stay with the component (for example, MNIST validates split sizes).
+
+## Run an environment
 
 ```bash
-mlflow server --backend-store-uri sqlite:///outputs/mlflow.db --port 5000
+python scripts/run_experiment.py --config configs/environments/development.yaml
+python scripts/run_experiment.py --config configs/environments/exploration.yaml
+python scripts/run_experiment.py --config configs/environments/research.yaml
 ```
 
-Open `http://localhost:5000` and select the `mnist_resnet18` experiment. Each
-run shows training and test metrics by epoch, run parameters, duration, and the
-config, log, CSV, summary, and checkpoint as artifacts. The terminal shows run
-progress and errors; epoch metric values appear in MLflow.
+`compute.device` accepts `auto`, `cpu`, `mps`, or `cuda`. Automatic selection prefers
+CUDA, then Apple MPS, then CPU. Development defaults are suitable for a MacBook Air M2.
 
-In GitHub Codespaces, use the forwarded URL for port 5000 instead of typing
-`localhost:5000` in your browser. After starting the server, click **Open in
-Browser** in the port notification, or open the **Ports** tab and select port
-5000. Keep the port visibility **Private** unless you intend to share the UI.
+Each execution receives a unique ID and writes under `outputs/runs/<run_id>/`:
 
-To use an existing MLflow tracking server, set `experiment.tracking.uri` in the
-YAML config to its URL. When `uri` is set, it takes precedence over
-`experiment.tracking.database`. Set `experiment.tracking.enabled: false` to
-skip MLflow and show metric values in the terminal instead.
+- resolved `config.yaml` and `dataset.json` (including sampled indices);
+- `history.csv` with train/validation metrics, learning rate, and epoch duration;
+- `checkpoint.pt`, `model.pt`, and best-validation `model_best.pt`;
+- `results.json`, `summary.json`, and `run.log` with status, durations, architecture,
+  parameter count, runtime/software/hardware information, memory, and MLflow run ID.
 
-## Add a model or dataset
+MLflow uses the repository-local SQLite store at `outputs/mlflow.db` and artifact root
+at `outputs/mlruns`. Disable it only through `tracking.enabled` in configuration.
+Interrupted runs retain partial artifacts and a `FAILED` status.
 
-The runner loads components from dotted Python paths in the YAML config. To use
-a new model, set `model.target` to an importable class or function and pass
-constructor arguments in `model.parameters`. The result must be a PyTorch
-module with `forward(inputs)`.
+Resume an interrupted run after increasing its configured epoch count:
 
-To use a new dataset, set `dataset.target` to an importable function. Its
-`parameters` are passed as keyword arguments. It must return
-`(train_loader, test_loader)`; each loader must yield `(inputs, targets)`
-tensor batches and expose `loader.dataset`. The runner moves both tensors to
-the selected device.
+```bash
+python scripts/run_experiment.py \
+  --config configs/environments/development.yaml \
+  --resume <run_id>
+```
 
-`loss.target` must construct a callable accepting `(outputs, targets)` and
-returning a scalar mean loss. `optimizer.target` must construct an optimizer
-from model parameters and any configured keyword arguments. Each
-`metrics.<name>` path must resolve to a function accepting `(outputs, targets)`
-and returning a mean value for that batch. The runner weights batch means by
-batch size when recording epoch metrics. Relative dataset paths resolve from
-the repository root.
+Dataset, model, optimizer, scheduler, metric, and seed changes are rejected during
+resume because they would invalidate reproducibility.
 
-Run the component and artifact check with
-`python -m unittest discover -s tests -v`.
+## Final test evaluation
+
+Training selects checkpoints using validation data and never evaluates the official
+MNIST test split. Evaluate a saved model separately:
+
+```bash
+python scripts/evaluate.py <run_id>
+```
+
+The command prints test loss/accuracy and appends the result to
+`outputs/runs/<run_id>/evaluations.json`.
+
+## Verification
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Tests cover environment inheritance, validation errors, deterministic balanced
+stratified sampling, complete run artifacts, dependency injection through external
+components, and checkpoint resumption.
+
+## Current limitations
+
+- The environment profiles intentionally cover MNIST and the existing ResNet-18 only.
+- Full development execution downloads MNIST and requires the dependencies above.
+- MPS training is supported, but deterministic numerical results can still differ
+  slightly across PyTorch backends.
+- No hyperparameter search, multi-model orchestration, continual-learning method,
+  cross-validation, or cloud provisioning is included.

@@ -1,0 +1,10 @@
+extends: ../base.yaml
+
+experiment:
+  environment: exploration
+  dataset:
+    parameters:
+      train_size: 5000
+      validation_size: 1000
+  training:
+    epochs: 5
