@@ -245,6 +245,9 @@ def main():
             "runtime": runtime_information(device),
         })
         storage.write_results(final_results)
+        catalog_dir = storage.publish_summary()
+        if catalog_dir is not None:
+            logger.info("Published Git-ready results to %s", catalog_dir)
         tracker.log_metrics(
             {"total_duration_seconds": final_results["total_duration_seconds"],
              f"best_{monitor}": best_value}

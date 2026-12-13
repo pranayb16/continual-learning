@@ -5,6 +5,7 @@ experiment:
     target: src.storage.LocalRunStorage
     parameters:
       root: outputs/runs
+      catalog_root: experiments
   tracking:
     target: src.tracking.MLflowTracker
     parameters:

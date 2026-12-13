@@ -97,6 +97,26 @@ Each execution receives a unique ID and writes under `outputs/runs/<run_id>/`:
   parameter count, runtime/software/hardware information, memory, Git commit/dirty
   status, and MLflow run ID.
 
+After a run completes, a lightweight copy is also published to
+`experiments/<run_id>/`. This Git-trackable catalog includes configuration, dataset
+summary, history, results, logs, evaluations, analysis JSON, and confusion matrices.
+It excludes checkpoints, model weights, optimizer state, dataset indices, `mlflow.db`,
+and duplicated MLflow artifacts.
+
+Commit catalog entries to share results across local clones, Codespaces, and Colab:
+
+```bash
+git add experiments/
+git commit -m "record experiment results"
+git push
+```
+
+Export an existing local run with:
+
+```bash
+python scripts/export_experiment.py <run-id>
+```
+
 Checkpoint and model replacements are atomic: an interruption cannot replace a valid
 file with a partially written one. The final `model.pt` is always saved. When
 checkpointing is enabled, the latest checkpoint is also always refreshed at the end,

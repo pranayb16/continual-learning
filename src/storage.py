@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -12,13 +13,22 @@ import yaml
 
 
 class LocalRunStorage:
-    def __init__(self, root, experiment_id, resume_run_id=None, repo_root=None):
+    def __init__(
+        self, root, experiment_id, resume_run_id=None, repo_root=None,
+        catalog_root=None,
+    ):
         root = Path(root)
         self.root = (Path(repo_root) / root).resolve() if repo_root and not root.is_absolute() else root
+        catalog = Path(catalog_root) if catalog_root else None
+        self.catalog_root = (
+            (Path(repo_root) / catalog).resolve()
+            if catalog is not None and repo_root and not catalog.is_absolute()
+            else catalog
+        )
         self.run_id = resume_run_id or (
             f"{experiment_id}_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_{uuid4().hex[:8]}"
         )
-        self.run_dir = root / self.run_id
+        self.run_dir = self.root / self.run_id
         if resume_run_id and not self.run_dir.is_dir():
             raise ValueError(f"Run to resume was not found: {resume_run_id}")
         self.run_dir.mkdir(parents=True, exist_ok=bool(resume_run_id))
@@ -114,6 +124,57 @@ class LocalRunStorage:
         evaluations = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
         evaluations.append(evaluation)
         _atomic_text_write(path, json.dumps(evaluations, indent=2) + "\n")
+        if self.catalog_root is not None:
+            self.publish_summary()
+
+    def publish_summary(self):
+        if self.catalog_root is None:
+            return None
+        destination = self.catalog_root / self.run_id
+        destination.mkdir(parents=True, exist_ok=True)
+        included = []
+        for name in (
+            "config.yaml", "history.csv", "results.json", "summary.json",
+            "run.log", "evaluations.json",
+        ):
+            source = self.run_dir / name
+            if source.is_file():
+                _atomic_copy(source, destination / name)
+                included.append(name)
+
+        dataset_path = self.run_dir / "dataset.json"
+        if dataset_path.is_file():
+            dataset = json.loads(dataset_path.read_text(encoding="utf-8"))
+            _atomic_text_write(
+                destination / "dataset_summary.json",
+                json.dumps(dataset.get("metadata", {}), indent=2) + "\n",
+            )
+            included.append("dataset_summary.json")
+
+        analysis_root = self.run_dir / "analysis"
+        if analysis_root.is_dir():
+            for source in analysis_root.rglob("*"):
+                if not source.is_file():
+                    continue
+                relative = source.relative_to(self.run_dir)
+                target = destination / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _atomic_copy(source, target)
+                included.append(str(relative))
+
+        manifest = {
+            "run_id": self.run_id,
+            "published_at": datetime.now(timezone.utc).isoformat(),
+            "included": sorted(included),
+            "excluded": [
+                "checkpoint.pt", "model.pt", "model_best.pt",
+                "dataset sample indices", "MLflow database and artifact copies",
+            ],
+        }
+        _atomic_text_write(
+            destination / "manifest.json", json.dumps(manifest, indent=2) + "\n"
+        )
+        return destination
 
 
 def _temporary_path(path):
@@ -140,6 +201,18 @@ def _atomic_text_write(path, value):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _atomic_copy(source, destination):
+    temporary = _temporary_path(destination)
+    try:
+        with source.open("rb") as input_stream, temporary.open("wb") as output_stream:
+            shutil.copyfileobj(input_stream, output_stream)
+            output_stream.flush()
+            os.fsync(output_stream.fileno())
+        os.replace(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)
 

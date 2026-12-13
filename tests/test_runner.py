@@ -30,7 +30,10 @@ def test_config(root, epochs=1):
             "environment": "test",
             "storage": {
                 "target": "src.storage.LocalRunStorage",
-                "parameters": {"root": str(root / "runs")},
+                "parameters": {
+                    "root": str(root / "runs"),
+                    "catalog_root": str(root / "experiments"),
+                },
             },
             "tracking": {"target": "src.tracking.NullTracker"},
             "dataset": {"target": "tests.plugin_fixtures.make_loaders"},
@@ -364,6 +367,19 @@ class RunnerTest(unittest.TestCase):
             analysis = run / "analysis" / "epoch_0001"
             self.assertTrue((analysis / "analysis.json").is_file())
             self.assertTrue((analysis / "validation_confusion_matrix.csv").is_file())
+            catalog = root / "experiments" / run.name
+            self.assertTrue((catalog / "config.yaml").is_file())
+            self.assertTrue((catalog / "dataset_summary.json").is_file())
+            self.assertTrue((catalog / "history.csv").is_file())
+            self.assertTrue((catalog / "results.json").is_file())
+            self.assertTrue(
+                (catalog / "analysis/epoch_0001/analysis.json").is_file()
+            )
+            self.assertFalse(any(catalog.rglob("*.pt")))
+            dataset_summary = json.loads(
+                (catalog / "dataset_summary.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("indices", dataset_summary)
 
             subprocess.run(
                 [sys.executable, str(ROOT / "scripts/evaluate.py"), run.name,
@@ -371,6 +387,7 @@ class RunnerTest(unittest.TestCase):
                 cwd=ROOT, check=True, capture_output=True, text=True,
             )
             self.assertTrue((run / "evaluations.json").is_file())
+            self.assertTrue((catalog / "evaluations.json").is_file())
 
     def test_disabling_checkpointing_saves_only_final_model(self):
         with tempfile.TemporaryDirectory() as temporary:
