@@ -13,7 +13,8 @@ continual-learning algorithms are outside the current setup.
   the runner.
 - `src/datasets/` owns reproducible dataset preparation. MNIST supports exact balanced,
   proportional stratified, and random non-overlapping sampling while keeping its
-  official test split separate.
+  official test split separate. Sampling algorithms live in dataset-agnostic
+  `src/datasets/sampling.py`.
 - `src/training.py` contains only the model-agnostic epoch and training loops.
 - `src/runtime.py` owns random seeding, CPU/MPS/CUDA selection, and runtime metadata.
 - `src/storage.py` owns run artifacts and checkpoints.
@@ -68,7 +69,9 @@ the naturally imbalanced MNIST training set. `random` sampling is also available
 The deliberate baseline is AdamW with learning rate `0.001`, weight decay `0.0001`,
 batch size `32`, no scheduler, and seed `42`. ResNet input channels, stem convolution,
 initial pooling, global pooling, and class count are all declared in `base.yaml`; the
-classifier input width is derived from the constructed backbone.
+classifier input width is derived from the constructed backbone. Weight initialization
+is also configured (`kaiming_normal`, `kaiming_uniform`, `xavier_uniform`, or
+`pytorch_default`) independently for feature layers and the classifier.
 
 The loader validates required components, training/checkpoint settings, tracking
 settings, metrics, and device values before creating a run. Component-specific input
@@ -91,7 +94,14 @@ Each execution receives a unique ID and writes under `outputs/runs/<run_id>/`:
 - `history.csv` with train/validation metrics, learning rate, and epoch duration;
 - `checkpoint.pt`, `model.pt`, and best-validation `model_best.pt`;
 - `results.json`, `summary.json`, and `run.log` with status, durations, architecture,
-  parameter count, runtime/software/hardware information, memory, and MLflow run ID.
+  parameter count, runtime/software/hardware information, memory, Git commit/dirty
+  status, and MLflow run ID.
+
+Checkpoint and model replacements are atomic: an interruption cannot replace a valid
+file with a partially written one. The final `model.pt` is always saved. When
+checkpointing is enabled, the latest checkpoint is also always refreshed at the end,
+even when `every_epochs` is larger than the run; when disabled, neither
+`checkpoint.pt` nor `model_best.pt` is created.
 
 MLflow uses the repository-local SQLite store at `outputs/mlflow.db` and artifact root
 at `outputs/mlruns`. Both tracking and storage are configured as dotted component
@@ -99,6 +109,27 @@ targets; switching to another implementation requires configuration plus the new
 implementation, not a runner edit. Use `src.tracking.NullTracker` when tracking is not
 required.
 Interrupted runs retain partial artifacts and a `FAILED` status.
+
+## Model analysis and diagnostics
+
+The `analysis` component in `configs/base.yaml` controls optional per-epoch
+instrumentation. The default development configuration records:
+
+- class-wise accuracy, precision, recall, and F1 for training and validation;
+- macro precision, recall, and F1;
+- training and validation confusion matrices;
+- layer-wise weight and gradient distributions with histograms;
+- per-layer and global gradient norms;
+- configured activation distributions;
+- absolute and relative weight drift from initialization;
+- input/output/delta statistics for each residual block;
+- Apple MPS current and driver memory peaks when training on MPS.
+
+Scalar summaries are appended to `history.csv` and logged directly as MLflow metrics.
+Detailed data is written under `analysis/epoch_NNNN/analysis.json`, with separate
+confusion-matrix CSV files, and uploaded as MLflow artifacts. Histogram sample size,
+bin count, activation module types, and every analysis family are independently
+configurable. Sampling is deterministic and does not consume training RNG state.
 
 Resume an interrupted run after increasing its configured epoch count:
 
@@ -110,8 +141,8 @@ python scripts/run_experiment.py \
 
 Only `training.epochs` may change during resume. Compatibility is checked before the
 stored config or dataset artifacts are written. Checkpoints restore Python, NumPy,
-PyTorch, CUDA (when present), and training DataLoader generator states so a resumed run
-matches an uninterrupted run.
+PyTorch, CUDA or Apple MPS (when present), and training DataLoader generator states so
+a resumed run matches an uninterrupted run.
 
 ## Final test evaluation
 
@@ -120,6 +151,14 @@ MNIST test split. Evaluate a saved model separately:
 
 ```bash
 python scripts/evaluate.py <run_id>
+```
+
+Evaluation resolves the storage implementation through `configs/base.yaml`; it does
+not construct a local run path. If a run uses another storage configuration, pass its
+config without supplying any training settings:
+
+```bash
+python scripts/evaluate.py <run_id> --config path/to/storage-config.yaml
 ```
 
 The command prints test loss/accuracy and appends the result to
@@ -134,7 +173,9 @@ python -m unittest discover -s tests -v
 Tests cover environment inheritance, component-aware overrides, configurable ResNet
 settings, all sampling strategies, exact class balance, complete artifacts, dependency
 injection, safe incompatible-resume rejection, and exact uninterrupted-versus-resumed
-model weights.
+model weights. They also cover atomic checkpoint failure, MPS RNG restoration,
+checkpoint disabling, final-model/latest-checkpoint consistency, Git provenance, and
+storage-driven evaluation.
 
 ## Current limitations
 

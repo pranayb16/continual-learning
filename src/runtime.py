@@ -5,6 +5,7 @@ from __future__ import annotations
 import platform
 import random
 import resource
+import subprocess
 
 import numpy as np
 import torch
@@ -27,6 +28,7 @@ def capture_random_state(loader=None) -> dict:
         "numpy": np.random.get_state(),
         "torch": torch.get_rng_state(),
         "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+        "mps": torch.mps.get_rng_state() if torch.backends.mps.is_available() else None,
         "loader": None,
     }
     generator = getattr(loader, "generator", None)
@@ -39,8 +41,14 @@ def restore_random_state(state: dict, loader=None) -> None:
     random.setstate(state["python"])
     np.random.set_state(state["numpy"])
     torch.set_rng_state(state["torch"])
-    if state.get("cuda") is not None and torch.cuda.is_available():
+    if state.get("cuda") is not None:
+        if not torch.cuda.is_available():
+            raise ValueError("Checkpoint contains CUDA RNG state but CUDA is unavailable")
         torch.cuda.set_rng_state_all(state["cuda"])
+    if state.get("mps") is not None:
+        if not torch.backends.mps.is_available():
+            raise ValueError("Checkpoint contains MPS RNG state but MPS is unavailable")
+        torch.mps.set_rng_state(state["mps"])
     generator = getattr(loader, "generator", None)
     if state.get("loader") is not None:
         if generator is None:
@@ -87,4 +95,23 @@ def runtime_information(device: torch.device) -> dict:
     if device.type == "cuda":
         details["cuda_peak_memory_bytes"] = torch.cuda.max_memory_allocated(device)
     return details
+
+
+def source_control_information(repo_root) -> dict:
+    def git(*arguments):
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=repo_root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    try:
+        return {
+            "git_commit": git("rev-parse", "HEAD"),
+            "git_dirty": bool(git("status", "--porcelain")),
+        }
+    except (OSError, subprocess.CalledProcessError):
+        return {"git_commit": None, "git_dirty": None}
 

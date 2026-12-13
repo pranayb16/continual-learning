@@ -2,6 +2,7 @@
 
 import csv
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -24,14 +25,21 @@ class LocalRunStorage:
         self.history_path = self.run_dir / "history.csv"
 
     def write_config(self, config):
-        (self.run_dir / "config.yaml").write_text(
-            yaml.safe_dump({"experiment": config}, sort_keys=False), encoding="utf-8"
+        _atomic_text_write(
+            self.run_dir / "config.yaml",
+            yaml.safe_dump({"experiment": config}, sort_keys=False),
         )
+
+    def read_config(self):
+        path = self.run_dir / "config.yaml"
+        if not path.is_file():
+            raise ValueError(f"Stored config not found for run {self.run_id}")
+        return yaml.safe_load(path.read_text(encoding="utf-8"))["experiment"]
 
     def write_dataset(self, metadata, indices):
         payload = {"metadata": metadata, "indices": indices}
-        (self.run_dir / "dataset.json").write_text(
-            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+        _atomic_text_write(
+            self.run_dir / "dataset.json", json.dumps(payload, indent=2) + "\n"
         )
 
     def append_history(self, row):
@@ -48,8 +56,24 @@ class LocalRunStorage:
         with self.history_path.open(newline="", encoding="utf-8") as stream:
             return list(csv.DictReader(stream))
 
+    def write_analysis(self, epoch, analysis):
+        directory = self.run_dir / "analysis" / f"epoch_{epoch:04d}"
+        directory.mkdir(parents=True, exist_ok=True)
+        _atomic_text_write(
+            directory / "analysis.json", json.dumps(analysis, indent=2) + "\n"
+        )
+        for split, payload in analysis.get("confusion_matrices", {}).items():
+            rows = [",".join(["actual/predicted", *map(str, payload["labels"])])]
+            for label, values in zip(payload["labels"], payload["matrix"]):
+                rows.append(",".join([str(label), *map(str, values)]))
+            _atomic_text_write(
+                directory / f"{split}_confusion_matrix.csv",
+                "\n".join(rows) + "\n",
+            )
+
     def save_checkpoint(
-        self, model, optimizer, scheduler, epoch, config, best, reproducibility_state
+        self, model, optimizer, scheduler, epoch, config, best,
+        reproducibility_state, analysis_state=None,
     ):
         checkpoint = {
             "model_state_dict": model.state_dict(),
@@ -58,11 +82,21 @@ class LocalRunStorage:
             "epoch": epoch,
             "config": config,
             "reproducibility_state": reproducibility_state,
+            "analysis_state": analysis_state,
         }
-        torch.save(checkpoint, self.run_dir / "checkpoint.pt")
-        torch.save(model.state_dict(), self.run_dir / "model.pt")
+        _atomic_torch_save(checkpoint, self.run_dir / "checkpoint.pt")
         if best:
-            torch.save(model.state_dict(), self.run_dir / "model_best.pt")
+            _atomic_torch_save(model.state_dict(), self.run_dir / "model_best.pt")
+
+    def save_model(self, model):
+        _atomic_torch_save(model.state_dict(), self.run_dir / "model.pt")
+
+    def load_model_state(self, device, best=False):
+        name = "model_best.pt" if best else "model.pt"
+        path = self.run_dir / name
+        if not path.is_file():
+            raise ValueError(f"Stored model not found for run {self.run_id}: {name}")
+        return torch.load(path, map_location=device, weights_only=True)
 
     def load_checkpoint(self, device):
         path = self.run_dir / "checkpoint.pt"
@@ -72,13 +106,40 @@ class LocalRunStorage:
 
     def write_results(self, results):
         serialized = json.dumps(results, indent=2) + "\n"
-        (self.run_dir / "results.json").write_text(serialized, encoding="utf-8")
-        (self.run_dir / "summary.json").write_text(serialized, encoding="utf-8")
+        _atomic_text_write(self.run_dir / "results.json", serialized)
+        _atomic_text_write(self.run_dir / "summary.json", serialized)
+
+    def append_evaluation(self, evaluation):
+        path = self.run_dir / "evaluations.json"
+        evaluations = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+        evaluations.append(evaluation)
+        _atomic_text_write(path, json.dumps(evaluations, indent=2) + "\n")
 
 
-def append_evaluation(run_dir, evaluation):
-    path = run_dir / "evaluations.json"
-    evaluations = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
-    evaluations.append(evaluation)
-    path.write_text(json.dumps(evaluations, indent=2) + "\n", encoding="utf-8")
+def _temporary_path(path):
+    return path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+
+
+def _atomic_torch_save(value, path):
+    temporary = _temporary_path(path)
+    try:
+        with temporary.open("wb") as stream:
+            torch.save(value, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _atomic_text_write(path, value):
+    temporary = _temporary_path(path)
+    try:
+        with temporary.open("w", encoding="utf-8") as stream:
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 

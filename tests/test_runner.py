@@ -5,13 +5,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 import torch
+from torch.utils.data import DataLoader, TensorDataset
 
+from src.analysis import ModelAnalyzer
 from src.architectures.cnn.resnet18 import ResNet18
 from src.configuration import _merge, load_config
-from src.datasets.mnist import _sample_indices
+from src.datasets.sampling import sample_indices
+from src.runtime import capture_random_state, restore_random_state
+from src.storage import _atomic_torch_save
+from src.training import run_epoch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +42,24 @@ def test_config(root, epochs=1):
             },
             "metrics": {
                 "accuracy": "src.evaluation.metrics.classification_accuracy"
+            },
+            "analysis": {
+                "target": "src.analysis.ModelAnalyzer",
+                "parameters": {
+                    "num_classes": 2,
+                    "histogram_bins": 8,
+                    "max_samples_per_tensor": 64,
+                    "activation_module_types": ["Linear"],
+                    "class_metrics": True,
+                    "confusion_matrix": True,
+                    "weight_distributions": True,
+                    "gradient_distributions": True,
+                    "gradient_norms": True,
+                    "activation_distributions": True,
+                    "weight_drift": True,
+                    "residual_block_analysis": True,
+                    "mps_memory": True,
+                },
             },
             "training": {
                 "epochs": epochs,
@@ -105,8 +129,8 @@ class SamplingTest(unittest.TestCase):
     def test_balanced_splits_are_exact_reproducible_and_disjoint(self):
         labels = [label for label in range(10) for _ in range(1000)]
         sampling = {"strategy": "balanced", "seed": 42}
-        first = _sample_indices(labels, (1000, 1000), sampling)
-        second = _sample_indices(labels, (1000, 1000), sampling)
+        first = sample_indices(labels, (1000, 1000), sampling)
+        second = sample_indices(labels, (1000, 1000), sampling)
         self.assertEqual(first, second)
         self.assertTrue(set(first[0]).isdisjoint(first[1]))
         for split in first:
@@ -115,7 +139,7 @@ class SamplingTest(unittest.TestCase):
                 counts[labels[index]] += 1
             self.assertEqual(set(counts.values()), {100})
 
-        exploration = _sample_indices(
+        exploration = sample_indices(
             labels, (5000, 1000), {"strategy": "balanced", "seed": 42}
         )
         for split, count in zip(exploration, (500, 100)):
@@ -130,10 +154,10 @@ class SamplingTest(unittest.TestCase):
     def test_all_sampling_strategies_are_reproducible_and_disjoint(self):
         labels = [0] * 80 + [1] * 20
         for strategy in ("balanced", "stratified", "random"):
-            splits = _sample_indices(
+            splits = sample_indices(
                 labels, (20, 10), {"strategy": strategy, "seed": 7}
             )
-            repeated = _sample_indices(
+            repeated = sample_indices(
                 labels, (20, 10), {"strategy": strategy, "seed": 7}
             )
             self.assertEqual(splits, repeated)
@@ -152,6 +176,8 @@ class ModelTest(unittest.TestCase):
             stem_bias=True,
             initial_pooling="none",
             global_pooling="max",
+            weight_initialization="xavier_uniform",
+            classifier_initialization="kaiming_uniform",
         )
         self.assertEqual(model.model.conv1.in_channels, 2)
         self.assertEqual(model.model.conv1.out_channels, 32)
@@ -161,6 +187,132 @@ class ModelTest(unittest.TestCase):
         self.assertIsInstance(model.model.avgpool, torch.nn.AdaptiveMaxPool2d)
         self.assertEqual(model.model.fc.out_features, 7)
         self.assertEqual(model(torch.randn(2, 2, 28, 28)).shape, (2, 7))
+
+
+class RuntimeTest(unittest.TestCase):
+    def test_mps_rng_state_is_captured_and_restored(self):
+        expected = torch.tensor([1, 2, 3], dtype=torch.uint8)
+        with patch.object(torch.backends.mps, "is_available", return_value=True), \
+             patch.object(torch.mps, "get_rng_state", return_value=expected), \
+             patch.object(torch.mps, "set_rng_state") as set_rng_state:
+            state = capture_random_state()
+            self.assertTrue(torch.equal(state["mps"], expected))
+            restore_random_state(state)
+            set_rng_state.assert_called_once_with(expected)
+
+
+class AnalysisTest(unittest.TestCase):
+    def test_all_analysis_families_produce_metrics_and_artifacts(self):
+        model = ResNet18(
+            num_classes=3,
+            input_channels=1,
+            stem_out_channels=16,
+            stem_kernel_size=3,
+            stem_stride=1,
+            stem_padding=1,
+            stem_bias=False,
+            initial_pooling="none",
+            global_pooling="avg",
+            weight_initialization="kaiming_normal",
+            classifier_initialization="pytorch_default",
+        )
+        analyzer = ModelAnalyzer(
+            model=model,
+            device=torch.device("cpu"),
+            num_classes=3,
+            histogram_bins=8,
+            max_samples_per_tensor=64,
+            activation_module_types=["Conv2d", "Linear", "BasicBlock"],
+            class_metrics=True,
+            confusion_matrix=True,
+            weight_distributions=True,
+            gradient_distributions=True,
+            gradient_norms=True,
+            activation_distributions=True,
+            weight_drift=True,
+            residual_block_analysis=True,
+            mps_memory=True,
+        )
+        loader = DataLoader(
+            TensorDataset(torch.randn(3, 1, 28, 28), torch.tensor([0, 1, 2])),
+            batch_size=3,
+        )
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+        criterion = torch.nn.CrossEntropyLoss()
+        analyzer.start_epoch(1)
+        run_epoch(
+            model, loader, criterion, {}, torch.device("cpu"), optimizer,
+            analyzer=analyzer, split="train",
+        )
+        run_epoch(
+            model, loader, criterion, {}, torch.device("cpu"),
+            analyzer=analyzer, split="validation",
+        )
+        result = analyzer.finish_epoch(model, torch.device("cpu"))
+        for name in (
+            "train_macro_precision", "validation_macro_recall",
+            "validation_class_0_f1", "gradient_global_norm_mean",
+            "weight_drift_global_l2", "residual_output_input_norm_ratio_mean",
+            "mps_peak_current_allocated_bytes",
+        ):
+            self.assertIn(name, result["metrics"])
+        for name in (
+            "confusion_matrices", "weight_distributions",
+            "gradient_distributions", "gradient_norms",
+            "activation_distributions", "weight_drift",
+            "residual_block_analysis", "mps_memory",
+        ):
+            self.assertIn(name, result["artifacts"])
+        self.assertTrue(result["artifacts"]["residual_block_analysis"])
+        analyzer.close()
+
+    def test_mps_memory_counters_are_recorded(self):
+        model = torch.nn.Linear(2, 2)
+        analyzer = ModelAnalyzer(
+            model=model,
+            device=torch.device("mps"),
+            num_classes=2,
+            histogram_bins=4,
+            max_samples_per_tensor=8,
+            activation_module_types=[],
+            class_metrics=False,
+            confusion_matrix=False,
+            weight_distributions=False,
+            gradient_distributions=False,
+            gradient_norms=False,
+            activation_distributions=False,
+            weight_drift=False,
+            residual_block_analysis=False,
+            mps_memory=True,
+        )
+        with patch.object(torch.backends.mps, "is_available", return_value=True), \
+             patch.object(torch.mps, "current_allocated_memory", return_value=123), \
+             patch.object(torch.mps, "driver_allocated_memory", return_value=456):
+            analyzer.after_batch(
+                "validation", None, torch.tensor([0]), torch.tensor([[1.0, 0.0]]),
+                torch.tensor(0.0), model, False,
+            )
+            result = analyzer.finish_epoch(model, torch.device("mps"))
+        self.assertEqual(result["metrics"]["mps_peak_current_allocated_bytes"], 123.0)
+        self.assertEqual(result["metrics"]["mps_peak_driver_allocated_bytes"], 456.0)
+        analyzer.close()
+
+
+class StorageTest(unittest.TestCase):
+    def test_atomic_torch_save_preserves_previous_file_on_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "checkpoint.pt"
+            path.write_bytes(b"previous checkpoint")
+
+            def fail_after_partial_write(value, stream):
+                stream.write(b"partial replacement")
+                raise OSError("interrupted")
+
+            with patch("src.storage.torch.save", side_effect=fail_after_partial_write):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    _atomic_torch_save({"epoch": 2}, path)
+            self.assertEqual(path.read_bytes(), b"previous checkpoint")
+            self.assertFalse(any(path.parent.glob("*.tmp")))
 
 
 class RunnerTest(unittest.TestCase):
@@ -188,11 +340,75 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertIn("validation_accuracy", rows[0])
             self.assertIn("epoch_duration_seconds", rows[0])
+            self.assertIn("validation_macro_f1", rows[0])
+            self.assertIn("gradient_global_norm_mean", rows[0])
             results = json.loads((run / "results.json").read_text(encoding="utf-8"))
             self.assertEqual(results["status"], "COMPLETED")
             self.assertEqual(results["environment"], "test")
             self.assertGreater(results["model_parameter_count"], 0)
             self.assertIn("process_peak_memory_bytes", results["runtime"])
+            self.assertEqual(
+                results["source_control"]["git_commit"],
+                subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=ROOT, check=True,
+                    capture_output=True, text=True,
+                ).stdout.strip(),
+            )
+            checkpoint = torch.load(
+                run / "checkpoint.pt", map_location="cpu", weights_only=False
+            )
+            model_state = torch.load(run / "model.pt", weights_only=True)
+            for name, value in checkpoint["model_state_dict"].items():
+                self.assertTrue(torch.equal(value, model_state[name]), name)
+            self.assertFalse(any(run.glob("*.tmp")))
+            analysis = run / "analysis" / "epoch_0001"
+            self.assertTrue((analysis / "analysis.json").is_file())
+            self.assertTrue((analysis / "validation_confusion_matrix.csv").is_file())
+
+            subprocess.run(
+                [sys.executable, str(ROOT / "scripts/evaluate.py"), run.name,
+                 "--config", str(config_path)],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            )
+            self.assertTrue((run / "evaluations.json").is_file())
+
+    def test_disabling_checkpointing_saves_only_final_model(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = test_config(root)
+            config["experiment"]["training"]["checkpoint"]["enabled"] = False
+            config_path = root / "experiment.yaml"
+            config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(ROOT / "scripts/run_experiment.py"),
+                 "--config", str(config_path)],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            )
+            run = next((root / "runs").iterdir())
+            self.assertTrue((run / "model.pt").is_file())
+            self.assertFalse((run / "checkpoint.pt").exists())
+            self.assertFalse((run / "model_best.pt").exists())
+
+    def test_final_model_matches_checkpoint_when_frequency_is_larger_than_run(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = test_config(root, epochs=2)
+            config["experiment"]["training"]["checkpoint"]["every_epochs"] = 10
+            config_path = root / "experiment.yaml"
+            config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(ROOT / "scripts/run_experiment.py"),
+                 "--config", str(config_path)],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            )
+            run = next((root / "runs").iterdir())
+            checkpoint = torch.load(
+                run / "checkpoint.pt", map_location="cpu", weights_only=False
+            )
+            final_model = torch.load(run / "model.pt", weights_only=True)
+            self.assertEqual(checkpoint["epoch"], 2)
+            for name, value in checkpoint["model_state_dict"].items():
+                self.assertTrue(torch.equal(value, final_model[name]), name)
 
     def test_run_can_resume_from_checkpoint(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -225,6 +441,7 @@ class RunnerTest(unittest.TestCase):
             )
             self.assertIn("reproducibility_state", checkpoint)
             self.assertIsNotNone(checkpoint["reproducibility_state"]["loader"])
+            self.assertIn("initial_weights", checkpoint["analysis_state"])
             split_config.write_text(
                 yaml.safe_dump(test_config(resumed_root, epochs=2)), encoding="utf-8"
             )

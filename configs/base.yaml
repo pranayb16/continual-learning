@@ -38,6 +38,8 @@ experiment:
       stem_bias: false
       initial_pooling: none
       global_pooling: avg
+      weight_initialization: kaiming_normal
+      classifier_initialization: pytorch_default
   loss:
     target: torch.nn.CrossEntropyLoss
   optimizer:
@@ -47,6 +49,22 @@ experiment:
       weight_decay: 0.0001
   metrics:
     accuracy: src.evaluation.metrics.classification_accuracy
+  analysis:
+    target: src.analysis.ModelAnalyzer
+    parameters:
+      num_classes: 10
+      histogram_bins: 32
+      max_samples_per_tensor: 2048
+      activation_module_types: [Conv2d, Linear, BasicBlock]
+      class_metrics: true
+      confusion_matrix: true
+      weight_distributions: true
+      gradient_distributions: true
+      gradient_norms: true
+      activation_distributions: true
+      weight_drift: true
+      residual_block_analysis: true
+      mps_memory: true
   training:
     epochs: 1
     random_seed: 42

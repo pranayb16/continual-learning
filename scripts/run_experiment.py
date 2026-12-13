@@ -25,6 +25,7 @@ from src.runtime import (
     restore_random_state,
     runtime_information,
     seed_everything,
+    source_control_information,
 )
 from src.training import train
 
@@ -84,14 +85,17 @@ def main():
     storage.write_config(config)
     logger = configure_logger(storage.run_dir / "run.log")
     tracker = None
+    analyzer = None
     started = time.perf_counter()
     status = "FAILED"
+    source_control = source_control_information(ROOT)
     final_results = {
         "run_id": storage.run_id,
         "environment": config["environment"],
         "status": status,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "seed": config["training"]["random_seed"],
+        "source_control": source_control,
     }
 
     try:
@@ -103,6 +107,7 @@ def main():
             config["tracking"], run_name=storage.run_id, repo_root=ROOT
         )
         tracker.log_params(config)
+        tracker.log_params({"source_control": source_control})
         data = normalize_bundle(build(config["dataset"]))
         storage.write_dataset(data.metadata, data.indices)
         model = build(config["model"]).to(device)
@@ -130,6 +135,14 @@ def main():
             start_epoch = checkpoint["epoch"] + 1
             logger.info("Resuming %s at epoch %s", storage.run_id, start_epoch)
 
+        if config.get("analysis"):
+            analyzer = build(config["analysis"], model=model, device=device)
+            if args.resume:
+                analysis_state = checkpoint.get("analysis_state")
+                if analysis_state is None:
+                    raise ValueError("Checkpoint does not contain analysis state")
+                analyzer.load_state_dict(analysis_state)
+
         checkpoint_config = config["training"]["checkpoint"]
         monitor = checkpoint_config["monitor"]
         mode = checkpoint_config["mode"]
@@ -144,9 +157,11 @@ def main():
             best_value = float(best_row[monitor])
             best_epoch = int(best_row["epoch"])
 
-        def on_epoch(row):
+        def on_epoch(row, analysis):
             nonlocal best_value, best_epoch
             storage.append_history(row)
+            if analysis["artifacts"]:
+                storage.write_analysis(row["epoch"], analysis["artifacts"])
             tracker.log_metrics(
                 {key: value for key, value in row.items() if key != "epoch"},
                 step=row["epoch"],
@@ -168,6 +183,7 @@ def main():
                     config,
                     improved,
                     capture_random_state(data.train_loader),
+                    analyzer.state_dict() if analyzer is not None else None,
                 )
             logger.info(
                 "Epoch %s/%s: train_loss=%.4f validation_loss=%.4f",
@@ -191,23 +207,27 @@ def main():
             epochs=config["training"]["epochs"],
             start_epoch=start_epoch,
             on_epoch=on_epoch,
+            analyzer=analyzer,
         )
         if not history:
             raise ValueError("No epochs remain; increase training.epochs to resume this run")
-        if not (storage.run_dir / "checkpoint.pt").is_file():
-            last = history[-1]
+        last = history[-1]
+        storage.save_model(model)
+        if checkpoint_config["enabled"]:
             storage.save_checkpoint(
                 model,
                 optimizer,
                 scheduler,
                 last["epoch"],
                 config,
-                True,
+                False,
                 capture_random_state(data.train_loader),
+                analyzer.state_dict() if analyzer is not None else None,
             )
+        if best_epoch is None:
             best_value = last[monitor]
             best_epoch = last["epoch"]
-        final = history[-1]
+        final = last
         status = "COMPLETED"
         final_results.update({
             "status": status,
@@ -247,6 +267,8 @@ def main():
                 logger.exception("Could not log partial artifacts")
         raise
     finally:
+        if analyzer is not None:
+            analyzer.close()
         if tracker is not None:
             tracker.close("FINISHED" if status == "COMPLETED" else "FAILED")
 

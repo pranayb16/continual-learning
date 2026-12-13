@@ -87,6 +87,11 @@ def validate_config(config: dict) -> None:
         not isinstance(scheduler, dict) or not isinstance(scheduler.get("target"), str)
     ):
         raise ValueError("experiment.scheduler.target must be an import path")
+    analysis = config.get("analysis")
+    if analysis is not None and (
+        not isinstance(analysis, dict) or not isinstance(analysis.get("target"), str)
+    ):
+        raise ValueError("experiment.analysis.target must be an import path")
     metrics = config.get("metrics", {})
     if not isinstance(metrics, dict) or not metrics or not all(
         isinstance(name, str) and isinstance(target, str) for name, target in metrics.items()
