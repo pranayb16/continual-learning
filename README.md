@@ -8,10 +8,12 @@ continual-learning algorithms are outside the current setup.
 
 - `configs/base.yaml` contains common component and runtime settings.
 - `configs/environments/*.yaml` inherit the base and override environment-specific values.
-- `src/components.py` constructs datasets, models, losses, optimizers, and schedulers from
-  dotted targets, so adding a component does not change the runner.
-- `src/datasets/` owns reproducible dataset preparation. MNIST uses stratified,
-  non-overlapping train/validation samples and keeps its official test split separate.
+- `src/components.py` constructs storage, tracking, datasets, models, losses, optimizers,
+  and schedulers from dotted targets, so replacing an implementation does not change
+  the runner.
+- `src/datasets/` owns reproducible dataset preparation. MNIST supports exact balanced,
+  proportional stratified, and random non-overlapping sampling while keeping its
+  official test split separate.
 - `src/training.py` contains only the model-agnostic epoch and training loops.
 - `src/runtime.py` owns random seeding, CPU/MPS/CUDA selection, and runtime metadata.
 - `src/storage.py` owns run artifacts and checkpoints.
@@ -28,13 +30,16 @@ and checkpoints could not resume. Those responsibilities are now separated.
 
 ## Install
 
-Use Python 3.11 or 3.12, then install the shared dependencies:
+Use Python 3.12 and the hash-verified lock file for reproducible runs:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.lock
 ```
+
+`requirements.txt` lists the direct dependencies used to regenerate the lock;
+`requirements.lock` fixes every transitive version and distribution hash.
 
 All configured relative paths are resolved after the runner moves to the repository
 root, so the same checkout works locally, in Colab, or on a cloud GPU machine.
@@ -54,6 +59,16 @@ Exploration inherits the configurable batch size from the base. Research inherit
 configurable epoch count, batch size, and seed from the base. Change those values in a
 profile when a research run needs different settings; training code never changes.
 `configs/experiment.yaml` remains a backward-compatible alias for development.
+
+Development and exploration use `sampling.strategy: balanced`, producing exactly 100
+and 500 training examples per digit respectively. Research uses proportional
+`stratified` sampling because an exact 5,500-per-digit training split is impossible for
+the naturally imbalanced MNIST training set. `random` sampling is also available.
+
+The deliberate baseline is AdamW with learning rate `0.001`, weight decay `0.0001`,
+batch size `32`, no scheduler, and seed `42`. ResNet input channels, stem convolution,
+initial pooling, global pooling, and class count are all declared in `base.yaml`; the
+classifier input width is derived from the constructed backbone.
 
 The loader validates required components, training/checkpoint settings, tracking
 settings, metrics, and device values before creating a run. Component-specific input
@@ -79,7 +94,10 @@ Each execution receives a unique ID and writes under `outputs/runs/<run_id>/`:
   parameter count, runtime/software/hardware information, memory, and MLflow run ID.
 
 MLflow uses the repository-local SQLite store at `outputs/mlflow.db` and artifact root
-at `outputs/mlruns`. Disable it only through `tracking.enabled` in configuration.
+at `outputs/mlruns`. Both tracking and storage are configured as dotted component
+targets; switching to another implementation requires configuration plus the new
+implementation, not a runner edit. Use `src.tracking.NullTracker` when tracking is not
+required.
 Interrupted runs retain partial artifacts and a `FAILED` status.
 
 Resume an interrupted run after increasing its configured epoch count:
@@ -90,8 +108,10 @@ python scripts/run_experiment.py \
   --resume <run_id>
 ```
 
-Dataset, model, optimizer, scheduler, metric, and seed changes are rejected during
-resume because they would invalidate reproducibility.
+Only `training.epochs` may change during resume. Compatibility is checked before the
+stored config or dataset artifacts are written. Checkpoints restore Python, NumPy,
+PyTorch, CUDA (when present), and training DataLoader generator states so a resumed run
+matches an uninterrupted run.
 
 ## Final test evaluation
 
@@ -111,9 +131,10 @@ The command prints test loss/accuracy and appends the result to
 python -m unittest discover -s tests -v
 ```
 
-Tests cover environment inheritance, validation errors, deterministic balanced
-stratified sampling, complete run artifacts, dependency injection through external
-components, and checkpoint resumption.
+Tests cover environment inheritance, component-aware overrides, configurable ResNet
+settings, all sampling strategies, exact class balance, complete artifacts, dependency
+injection, safe incompatible-resume rejection, and exact uninterrupted-versus-resumed
+model weights.
 
 ## Current limitations
 

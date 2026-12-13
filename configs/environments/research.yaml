@@ -6,3 +6,5 @@ experiment:
     parameters:
       train_size: 55000
       validation_size: 5000
+      sampling:
+        strategy: stratified

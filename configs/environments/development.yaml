@@ -7,7 +7,9 @@ experiment:
       train_size: 1000
       validation_size: 1000
       batch_size: 32
-      sampling_seed: 42
+      sampling:
+        strategy: balanced
+        seed: 42
       loader_seed: 42
   training:
     epochs: 3

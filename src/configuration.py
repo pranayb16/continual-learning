@@ -12,7 +12,16 @@ def _merge(base: dict, override: dict) -> dict:
     merged = deepcopy(base)
     for key, value in override.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _merge(merged[key], value)
+            previous_target = merged[key].get("target")
+            replacement_target = value.get("target")
+            if (
+                isinstance(previous_target, str)
+                and isinstance(replacement_target, str)
+                and replacement_target != previous_target
+            ):
+                merged[key] = deepcopy(value)
+            else:
+                merged[key] = _merge(merged[key], value)
         else:
             merged[key] = deepcopy(value)
     return merged
@@ -49,10 +58,10 @@ def _non_negative_integer(value, name: str) -> None:
 def validate_config(config: dict) -> None:
     if not isinstance(config, dict):
         raise ValueError("Configuration must contain an experiment mapping")
-    for name in ("id", "environment", "output_dir"):
+    for name in ("id", "environment"):
         if not isinstance(config.get(name), str) or not config[name].strip():
             raise ValueError(f"experiment.{name} must be a non-empty string")
-    for name in ("dataset", "model", "loss", "optimizer"):
+    for name in ("storage", "tracking", "dataset", "model", "loss", "optimizer"):
         component = config.get(name)
         if not isinstance(component, dict) or not isinstance(component.get("target"), str):
             raise ValueError(f"experiment.{name}.target is required")
@@ -86,13 +95,6 @@ def validate_config(config: dict) -> None:
     device = (config.get("compute") or {}).get("device")
     if device not in {"auto", "cpu", "mps", "cuda"}:
         raise ValueError("experiment.compute.device must be auto, cpu, mps, or cuda")
-    tracking = config.get("tracking")
-    if not isinstance(tracking, dict) or not isinstance(tracking.get("enabled"), bool):
-        raise ValueError("experiment.tracking.enabled must be boolean")
-    if tracking["enabled"]:
-        for name in ("database", "artifact_root", "experiment_name"):
-            if not isinstance(tracking.get(name), str) or not tracking[name]:
-                raise ValueError(f"experiment.tracking.{name} is required when enabled")
 
 
 def load_config(path: Path) -> dict:

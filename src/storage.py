@@ -11,8 +11,9 @@ import yaml
 
 
 class LocalRunStorage:
-    def __init__(self, root: Path, experiment_id: str, resume_run_id=None):
-        self.root = root
+    def __init__(self, root, experiment_id, resume_run_id=None, repo_root=None):
+        root = Path(root)
+        self.root = (Path(repo_root) / root).resolve() if repo_root and not root.is_absolute() else root
         self.run_id = resume_run_id or (
             f"{experiment_id}_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_{uuid4().hex[:8]}"
         )
@@ -47,13 +48,16 @@ class LocalRunStorage:
         with self.history_path.open(newline="", encoding="utf-8") as stream:
             return list(csv.DictReader(stream))
 
-    def save_checkpoint(self, model, optimizer, scheduler, epoch, config, best):
+    def save_checkpoint(
+        self, model, optimizer, scheduler, epoch, config, best, reproducibility_state
+    ):
         checkpoint = {
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "scheduler_state_dict": scheduler.state_dict() if scheduler is not None else None,
             "epoch": epoch,
             "config": config,
+            "reproducibility_state": reproducibility_state,
         }
         torch.save(checkpoint, self.run_dir / "checkpoint.pt")
         torch.save(model.state_dict(), self.run_dir / "model.pt")

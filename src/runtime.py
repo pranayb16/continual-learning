@@ -21,6 +21,33 @@ def seed_everything(seed: int, deterministic: bool) -> None:
         torch.backends.cudnn.benchmark = not deterministic
 
 
+def capture_random_state(loader=None) -> dict:
+    state = {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch": torch.get_rng_state(),
+        "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+        "loader": None,
+    }
+    generator = getattr(loader, "generator", None)
+    if generator is not None:
+        state["loader"] = generator.get_state()
+    return state
+
+
+def restore_random_state(state: dict, loader=None) -> None:
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch.set_rng_state(state["torch"])
+    if state.get("cuda") is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(state["cuda"])
+    generator = getattr(loader, "generator", None)
+    if state.get("loader") is not None:
+        if generator is None:
+            raise ValueError("Checkpoint has a DataLoader RNG state but loader has no generator")
+        generator.set_state(state["loader"])
+
+
 def choose_device(name: str) -> torch.device:
     if name == "auto":
         if torch.cuda.is_available():

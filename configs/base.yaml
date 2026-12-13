@@ -1,12 +1,16 @@
 experiment:
   id: mnist_resnet18
   environment: base
-  output_dir: outputs/runs
+  storage:
+    target: src.storage.LocalRunStorage
+    parameters:
+      root: outputs/runs
   tracking:
-    enabled: true
-    database: outputs/mlflow.db
-    artifact_root: outputs/mlruns
-    experiment_name: mnist_resnet18
+    target: src.tracking.MLflowTracker
+    parameters:
+      database: outputs/mlflow.db
+      artifact_root: outputs/mlruns
+      experiment_name: mnist_resnet18
   dataset:
     target: src.datasets.mnist.get_mnist_loaders
     parameters:
@@ -14,7 +18,9 @@ experiment:
       batch_size: 32
       train_size: 1000
       validation_size: 1000
-      sampling_seed: 42
+      sampling:
+        strategy: balanced
+        seed: 42
       loader_seed: 42
       num_workers: 0
       download: true
@@ -24,17 +30,21 @@ experiment:
     target: src.architectures.cnn.resnet18.ResNet18
     parameters:
       num_classes: 10
+      input_channels: 1
+      stem_out_channels: 64
+      stem_kernel_size: 3
+      stem_stride: 1
+      stem_padding: 1
+      stem_bias: false
+      initial_pooling: none
+      global_pooling: avg
   loss:
     target: torch.nn.CrossEntropyLoss
   optimizer:
-    target: torch.optim.Adam
+    target: torch.optim.AdamW
     parameters:
       lr: 0.001
-  scheduler:
-    target: torch.optim.lr_scheduler.ConstantLR
-    parameters:
-      factor: 1.0
-      total_iters: 1
+      weight_decay: 0.0001
   metrics:
     accuracy: src.evaluation.metrics.classification_accuracy
   training:

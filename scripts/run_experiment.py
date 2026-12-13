@@ -4,6 +4,7 @@ Usage: python scripts/run_experiment.py --config configs/environments/developmen
 """
 
 import argparse
+from copy import deepcopy
 import json
 import logging
 import os
@@ -18,9 +19,13 @@ sys.path.insert(0, str(ROOT))
 from src.components import build, resolve_target
 from src.configuration import load_config
 from src.datasets.base import normalize_bundle
-from src.runtime import choose_device, runtime_information, seed_everything
-from src.storage import LocalRunStorage
-from src.tracking import create_tracker
+from src.runtime import (
+    capture_random_state,
+    choose_device,
+    restore_random_state,
+    runtime_information,
+    seed_everything,
+)
 from src.training import train
 
 
@@ -39,6 +44,21 @@ def _parameter_count(model):
     return sum(parameter.numel() for parameter in model.parameters())
 
 
+def validate_resume_config(previous, current, completed_epoch):
+    previous_signature = deepcopy(previous)
+    current_signature = deepcopy(current)
+    previous_signature["training"].pop("epochs", None)
+    current_signature["training"].pop("epochs", None)
+    if previous_signature != current_signature:
+        raise ValueError(
+            "Cannot resume with a changed configuration; only training.epochs may increase"
+        )
+    if current["training"]["epochs"] <= completed_epoch:
+        raise ValueError(
+            "training.epochs must exceed the checkpoint epoch when resuming"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run a configured supervised-learning experiment")
     parser.add_argument("--config", type=Path, required=True)
@@ -51,7 +71,16 @@ def main():
         parser.error(str(exc))
 
     os.chdir(ROOT)
-    storage = LocalRunStorage(ROOT / config["output_dir"], config["id"], args.resume)
+    storage = build(
+        config["storage"],
+        experiment_id=config["id"],
+        resume_run_id=args.resume,
+        repo_root=ROOT,
+    )
+    checkpoint = None
+    if args.resume:
+        checkpoint = storage.load_checkpoint("cpu")
+        validate_resume_config(checkpoint["config"], config, checkpoint["epoch"])
     storage.write_config(config)
     logger = configure_logger(storage.run_dir / "run.log")
     tracker = None
@@ -70,7 +99,9 @@ def main():
             config["training"]["random_seed"], config["training"]["deterministic"]
         )
         device = choose_device(config["compute"]["device"])
-        tracker = create_tracker(config["tracking"], storage.run_id, ROOT)
+        tracker = build(
+            config["tracking"], run_name=storage.run_id, repo_root=ROOT
+        )
         tracker.log_params(config)
         data = normalize_bundle(build(config["dataset"]))
         storage.write_dataset(data.metadata, data.indices)
@@ -87,25 +118,15 @@ def main():
         })
         start_epoch = 1
         if args.resume:
-            checkpoint = storage.load_checkpoint(device)
-            previous = checkpoint["config"]
-            immutable_sections = (
-                "dataset", "model", "loss", "optimizer", "scheduler", "metrics"
-            )
-            changed = [
-                name for name in immutable_sections if previous.get(name) != config.get(name)
-            ]
-            if previous["training"]["random_seed"] != config["training"]["random_seed"]:
-                changed.append("training.random_seed")
-            if changed:
-                raise ValueError(
-                    "Cannot resume with changed reproducibility settings: "
-                    + ", ".join(changed)
-                )
             model.load_state_dict(checkpoint["model_state_dict"])
             optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
             if scheduler is not None and checkpoint["scheduler_state_dict"] is not None:
                 scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
+            if "reproducibility_state" not in checkpoint:
+                raise ValueError("Checkpoint does not contain reproducibility state")
+            restore_random_state(
+                checkpoint["reproducibility_state"], data.train_loader
+            )
             start_epoch = checkpoint["epoch"] + 1
             logger.info("Resuming %s at epoch %s", storage.run_id, start_epoch)
 
@@ -140,7 +161,13 @@ def main():
                 improved or row["epoch"] % checkpoint_config["every_epochs"] == 0
             ):
                 storage.save_checkpoint(
-                    model, optimizer, scheduler, row["epoch"], config, improved
+                    model,
+                    optimizer,
+                    scheduler,
+                    row["epoch"],
+                    config,
+                    improved,
+                    capture_random_state(data.train_loader),
                 )
             logger.info(
                 "Epoch %s/%s: train_loss=%.4f validation_loss=%.4f",
@@ -169,7 +196,15 @@ def main():
             raise ValueError("No epochs remain; increase training.epochs to resume this run")
         if not (storage.run_dir / "checkpoint.pt").is_file():
             last = history[-1]
-            storage.save_checkpoint(model, optimizer, scheduler, last["epoch"], config, True)
+            storage.save_checkpoint(
+                model,
+                optimizer,
+                scheduler,
+                last["epoch"],
+                config,
+                True,
+                capture_random_state(data.train_loader),
+            )
             best_value = last[monitor]
             best_epoch = last["epoch"]
         final = history[-1]
