@@ -1,0 +1,71 @@
+# Step 1: conventional reference training. Variants execute in listed order.
+sweep:
+  id: mnist_resnet18_conventional_v1
+  base_config: ../environments/research.yaml
+  runner: scripts/run_experiment.py
+  state_dir: outputs/sweeps
+  continue_on_failure: false
+  ranking:
+    - metric: validation_accuracy
+      mode: max
+    - metric: validation_loss
+      mode: min
+  common_overrides:
+    dataset:
+      parameters:
+        train_size: 55000
+        validation_size: 5000
+        sampling:
+          strategy: stratified
+          seed: 42
+    optimizer:
+      target: torch.optim.AdamW
+      parameters:
+        lr: 0.001
+        weight_decay: 0.0001
+    training:
+      epochs: 20
+    tracking:
+      parameters:
+        experiment_name: mnist_resnet18_conventional_v1
+  variants:
+    - id: R001_M00_seed42
+      overrides:
+        dataset:
+          parameters:
+            batch_size: 32
+            loader_seed: 42
+        training:
+          random_seed: 42
+    - id: R002_M00_seed44
+      overrides:
+        dataset:
+          parameters:
+            batch_size: 32
+            loader_seed: 44
+        training:
+          random_seed: 44
+    - id: R003_M02_seed42
+      overrides:
+        dataset:
+          parameters:
+            batch_size: 64
+            loader_seed: 42
+        scheduler:
+          target: torch.optim.lr_scheduler.CosineAnnealingLR
+          parameters:
+            T_max: 20
+        training:
+          random_seed: 42
+    - id: R004_M02_seed44
+      overrides:
+        dataset:
+          parameters:
+            batch_size: 64
+            loader_seed: 44
+        scheduler:
+          target: torch.optim.lr_scheduler.CosineAnnealingLR
+          parameters:
+            T_max: 20
+        training:
+          random_seed: 44
