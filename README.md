@@ -47,6 +47,28 @@ root, so the same checkout works locally, in Colab, or on a cloud GPU machine.
 
 ## Configuration hierarchy
 
+### Conventional reference runs
+
+`configs/experiments/conventional_training.yaml` schedules four 20-epoch research
+runs in order: R001/R002 use AdamW with batch 32 and no scheduler; R003/R004 use
+AdamW with batch 64 and cosine annealing (`T_max: 20`). Each configuration uses
+seeds 42 and 44. All four share the same stratified 55,000/5,000 split so the
+seed comparison changes initialization and training order, not the examples.
+
+From the repository root, with a GPU Python environment selected, run:
+
+```bash
+python scripts/run_exploration.py --config configs/experiments/conventional_training.yaml --dry-run
+python scripts/run_exploration.py --config configs/experiments/conventional_training.yaml
+```
+
+In a Colab-kernel notebook cell, use
+`!python scripts/run_exploration.py --config configs/experiments/conventional_training.yaml`
+after changing to the repository directory. The sweep skips completed runs when
+restarted and stops on the first failed run. Its plan and status report are under
+`outputs/sweeps/mnist_resnet18_conventional_v1/`; lightweight run results are
+published under `experiments/`.
+
 The `extends` key performs a recursive mapping merge:
 
 ```text

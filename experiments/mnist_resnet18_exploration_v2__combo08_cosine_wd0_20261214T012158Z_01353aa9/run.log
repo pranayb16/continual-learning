@@ -1,0 +1,11 @@
+2026-12-13 19:22:00,907 INFO Run mnist_resnet18_exploration_v2__combo08_cosine_wd0_20261214T012158Z_01353aa9; environment=exploration; device=mps; samples={"name": "mnist", "train_samples": 10000, "validation_samples": 1000, "test_samples": 10000, "sampling": {"strategy": "balanced", "seed": 42}, "class_count": 10, "train_class_counts": {"0": 1000, "1": 1000, "2": 1000, "3": 1000, "4": 1000, "5": 1000, "6": 1000, "7": 1000, "8": 1000, "9": 1000}, "validation_class_counts": {"0": 100, "1": 100, "2": 100, "3": 100, "4": 100, "5": 100, "6": 100, "7": 100, "8": 100, "9": 100}}
+2026-12-13 19:22:39,858 INFO Epoch 1/10: train_loss=0.2609 validation_loss=0.1898
+2026-12-13 19:23:18,290 INFO Epoch 2/10: train_loss=0.0890 validation_loss=0.1412
+2026-12-13 19:23:58,111 INFO Epoch 3/10: train_loss=0.0701 validation_loss=0.3049
+2026-12-13 19:24:37,113 INFO Epoch 4/10: train_loss=0.0496 validation_loss=0.0754
+2026-12-13 19:25:15,746 INFO Epoch 5/10: train_loss=0.0283 validation_loss=0.0556
+2026-12-13 19:25:53,668 INFO Epoch 6/10: train_loss=0.0126 validation_loss=0.0599
+2026-12-13 19:26:32,754 INFO Epoch 7/10: train_loss=0.0084 validation_loss=0.0384
+2026-12-13 19:27:12,511 INFO Epoch 8/10: train_loss=0.0027 validation_loss=0.0402
+2026-12-13 19:27:52,957 INFO Epoch 9/10: train_loss=0.0012 validation_loss=0.0410
+2026-12-13 19:28:32,268 INFO Epoch 10/10: train_loss=0.0011 validation_loss=0.0396

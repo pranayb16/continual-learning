@@ -1,0 +1,178 @@
+# Place in configs/experiments/. Keep Stage 1 baseline and dataset unchanged.
+sweep:
+  id: mnist_resnet18_exploration_v2
+  base_config: ../environments/exploration.yaml
+  runner: scripts/run_experiment.py
+  state_dir: outputs/sweeps
+  continue_on_failure: true
+  ranking:
+  - metric: validation_accuracy
+    mode: max
+  - metric: validation_loss
+    mode: min
+  common_overrides:
+    dataset:
+      parameters:
+        train_size: 10000
+        validation_size: 1000
+        sampling:
+          strategy: balanced
+          seed: 42
+        loader_seed: 42
+        batch_size: 32
+    training:
+      epochs: 10
+      random_seed: 42
+      deterministic: true
+      checkpoint:
+        enabled: true
+        every_epochs: 1
+        monitor: validation_accuracy
+        mode: max
+    tracking:
+      parameters:
+        experiment_name: mnist_resnet18_exploration_v2
+  variants:
+  - id: combo01_step_b128
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.StepLR
+        parameters:
+          step_size: 2
+          gamma: 0.5
+      dataset:
+        parameters:
+          batch_size: 128
+  - id: combo02_cosine_b128
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 10
+          eta_min: 0.0
+      dataset:
+        parameters:
+          batch_size: 128
+  - id: combo03_step_b64
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.StepLR
+        parameters:
+          step_size: 2
+          gamma: 0.5
+      dataset:
+        parameters:
+          batch_size: 64
+  - id: combo04_cosine_b64
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 10
+          eta_min: 0.0
+      dataset:
+        parameters:
+          batch_size: 64
+  - id: combo05_step_lr0003
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.StepLR
+        parameters:
+          step_size: 2
+          gamma: 0.5
+      optimizer:
+        parameters:
+          lr: 0.0003
+  - id: combo06_cosine_lr0003
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 10
+          eta_min: 0.0
+      optimizer:
+        parameters:
+          lr: 0.0003
+  - id: combo07_step_wd0
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.StepLR
+        parameters:
+          step_size: 2
+          gamma: 0.5
+      optimizer:
+        parameters:
+          weight_decay: 0.0
+  - id: combo08_cosine_wd0
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 10
+          eta_min: 0.0
+      optimizer:
+        parameters:
+          weight_decay: 0.0
+  - id: combo09_step_adam
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.StepLR
+        parameters:
+          step_size: 2
+          gamma: 0.5
+      optimizer:
+        target: torch.optim.Adam
+        parameters:
+          lr: 0.001
+          weight_decay: 0.0001
+  - id: combo10_cosine_adam
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 10
+          eta_min: 0.0
+      optimizer:
+        target: torch.optim.Adam
+        parameters:
+          lr: 0.001
+          weight_decay: 0.0001
+  - id: combo11_step_b128_lr0003
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.StepLR
+        parameters:
+          step_size: 2
+          gamma: 0.5
+      dataset:
+        parameters:
+          batch_size: 128
+      optimizer:
+        parameters:
+          lr: 0.0003
+  - id: combo12_cosine_b128_lr0003
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 10
+          eta_min: 0.0
+      dataset:
+        parameters:
+          batch_size: 128
+      optimizer:
+        parameters:
+          lr: 0.0003
+  - id: combo13_step_b128_wd0
+    overrides:
+      scheduler:
+        target: torch.optim.lr_scheduler.StepLR
+        parameters:
+          step_size: 2
+          gamma: 0.5
+      dataset:
+        parameters:
+          batch_size: 128
+      optimizer:
+        parameters:
+          weight_decay: 0.0

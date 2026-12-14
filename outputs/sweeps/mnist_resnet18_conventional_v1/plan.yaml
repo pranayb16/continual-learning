@@ -1,0 +1,427 @@
+sweep:
+  id: mnist_resnet18_conventional_v1
+  base_config: ../environments/research.yaml
+  runner: scripts/run_experiment.py
+  state_dir: outputs/sweeps
+  continue_on_failure: false
+  ranking:
+  - metric: validation_accuracy
+    mode: max
+  - metric: validation_loss
+    mode: min
+  common_overrides:
+    dataset:
+      parameters:
+        train_size: 55000
+        validation_size: 5000
+        sampling:
+          strategy: stratified
+          seed: 42
+    optimizer:
+      target: torch.optim.AdamW
+      parameters:
+        lr: 0.001
+        weight_decay: 0.0001
+    training:
+      epochs: 20
+    tracking:
+      parameters:
+        experiment_name: mnist_resnet18_conventional_v1
+  variants:
+  - id: R001_M00_seed42
+    overrides:
+      dataset:
+        parameters:
+          batch_size: 32
+          loader_seed: 42
+      training:
+        random_seed: 42
+  - id: R002_M00_seed44
+    overrides:
+      dataset:
+        parameters:
+          batch_size: 32
+          loader_seed: 44
+      training:
+        random_seed: 44
+  - id: R003_M02_seed42
+    overrides:
+      dataset:
+        parameters:
+          batch_size: 64
+          loader_seed: 42
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 20
+      training:
+        random_seed: 42
+  - id: R004_M02_seed44
+    overrides:
+      dataset:
+        parameters:
+          batch_size: 64
+          loader_seed: 44
+      scheduler:
+        target: torch.optim.lr_scheduler.CosineAnnealingLR
+        parameters:
+          T_max: 20
+      training:
+        random_seed: 44
+resolved_experiments:
+  R001_M00_seed42:
+    id: mnist_resnet18_conventional_v1__R001_M00_seed42
+    environment: research
+    storage:
+      target: src.storage.LocalRunStorage
+      parameters:
+        root: outputs/runs
+        catalog_root: experiments
+    tracking:
+      target: src.tracking.MLflowTracker
+      parameters:
+        database: outputs/mlflow.db
+        artifact_root: outputs/mlruns
+        experiment_name: mnist_resnet18_conventional_v1
+    dataset:
+      target: src.datasets.mnist.get_mnist_loaders
+      parameters:
+        data_dir: data/raw
+        batch_size: 32
+        train_size: 55000
+        validation_size: 5000
+        sampling:
+          strategy: stratified
+          seed: 42
+        loader_seed: 42
+        num_workers: 0
+        download: true
+        normalization_mean:
+        - 0.1307
+        normalization_std:
+        - 0.3081
+    model:
+      target: src.architectures.cnn.resnet18.ResNet18
+      parameters:
+        num_classes: 10
+        input_channels: 1
+        stem_out_channels: 64
+        stem_kernel_size: 3
+        stem_stride: 1
+        stem_padding: 1
+        stem_bias: false
+        initial_pooling: none
+        global_pooling: avg
+        weight_initialization: kaiming_normal
+        classifier_initialization: pytorch_default
+    loss:
+      target: torch.nn.CrossEntropyLoss
+    optimizer:
+      target: torch.optim.AdamW
+      parameters:
+        lr: 0.001
+        weight_decay: 0.0001
+    metrics:
+      accuracy: src.evaluation.metrics.classification_accuracy
+    analysis:
+      target: src.analysis.ModelAnalyzer
+      parameters:
+        num_classes: 10
+        histogram_bins: 32
+        max_samples_per_tensor: 2048
+        activation_module_types:
+        - Conv2d
+        - Linear
+        - BasicBlock
+        class_metrics: true
+        confusion_matrix: true
+        weight_distributions: true
+        gradient_distributions: true
+        gradient_norms: true
+        activation_distributions: true
+        weight_drift: true
+        residual_block_analysis: true
+        mps_memory: true
+    training:
+      epochs: 20
+      random_seed: 42
+      deterministic: true
+      checkpoint:
+        enabled: true
+        every_epochs: 1
+        monitor: validation_accuracy
+        mode: max
+    compute:
+      device: auto
+    sweep:
+      id: mnist_resnet18_conventional_v1
+      variant_id: R001_M00_seed42
+  R002_M00_seed44:
+    id: mnist_resnet18_conventional_v1__R002_M00_seed44
+    environment: research
+    storage:
+      target: src.storage.LocalRunStorage
+      parameters:
+        root: outputs/runs
+        catalog_root: experiments
+    tracking:
+      target: src.tracking.MLflowTracker
+      parameters:
+        database: outputs/mlflow.db
+        artifact_root: outputs/mlruns
+        experiment_name: mnist_resnet18_conventional_v1
+    dataset:
+      target: src.datasets.mnist.get_mnist_loaders
+      parameters:
+        data_dir: data/raw
+        batch_size: 32
+        train_size: 55000
+        validation_size: 5000
+        sampling:
+          strategy: stratified
+          seed: 42
+        loader_seed: 44
+        num_workers: 0
+        download: true
+        normalization_mean:
+        - 0.1307
+        normalization_std:
+        - 0.3081
+    model:
+      target: src.architectures.cnn.resnet18.ResNet18
+      parameters:
+        num_classes: 10
+        input_channels: 1
+        stem_out_channels: 64
+        stem_kernel_size: 3
+        stem_stride: 1
+        stem_padding: 1
+        stem_bias: false
+        initial_pooling: none
+        global_pooling: avg
+        weight_initialization: kaiming_normal
+        classifier_initialization: pytorch_default
+    loss:
+      target: torch.nn.CrossEntropyLoss
+    optimizer:
+      target: torch.optim.AdamW
+      parameters:
+        lr: 0.001
+        weight_decay: 0.0001
+    metrics:
+      accuracy: src.evaluation.metrics.classification_accuracy
+    analysis:
+      target: src.analysis.ModelAnalyzer
+      parameters:
+        num_classes: 10
+        histogram_bins: 32
+        max_samples_per_tensor: 2048
+        activation_module_types:
+        - Conv2d
+        - Linear
+        - BasicBlock
+        class_metrics: true
+        confusion_matrix: true
+        weight_distributions: true
+        gradient_distributions: true
+        gradient_norms: true
+        activation_distributions: true
+        weight_drift: true
+        residual_block_analysis: true
+        mps_memory: true
+    training:
+      epochs: 20
+      random_seed: 44
+      deterministic: true
+      checkpoint:
+        enabled: true
+        every_epochs: 1
+        monitor: validation_accuracy
+        mode: max
+    compute:
+      device: auto
+    sweep:
+      id: mnist_resnet18_conventional_v1
+      variant_id: R002_M00_seed44
+  R003_M02_seed42:
+    id: mnist_resnet18_conventional_v1__R003_M02_seed42
+    environment: research
+    storage:
+      target: src.storage.LocalRunStorage
+      parameters:
+        root: outputs/runs
+        catalog_root: experiments
+    tracking:
+      target: src.tracking.MLflowTracker
+      parameters:
+        database: outputs/mlflow.db
+        artifact_root: outputs/mlruns
+        experiment_name: mnist_resnet18_conventional_v1
+    dataset:
+      target: src.datasets.mnist.get_mnist_loaders
+      parameters:
+        data_dir: data/raw
+        batch_size: 64
+        train_size: 55000
+        validation_size: 5000
+        sampling:
+          strategy: stratified
+          seed: 42
+        loader_seed: 42
+        num_workers: 0
+        download: true
+        normalization_mean:
+        - 0.1307
+        normalization_std:
+        - 0.3081
+    model:
+      target: src.architectures.cnn.resnet18.ResNet18
+      parameters:
+        num_classes: 10
+        input_channels: 1
+        stem_out_channels: 64
+        stem_kernel_size: 3
+        stem_stride: 1
+        stem_padding: 1
+        stem_bias: false
+        initial_pooling: none
+        global_pooling: avg
+        weight_initialization: kaiming_normal
+        classifier_initialization: pytorch_default
+    loss:
+      target: torch.nn.CrossEntropyLoss
+    optimizer:
+      target: torch.optim.AdamW
+      parameters:
+        lr: 0.001
+        weight_decay: 0.0001
+    metrics:
+      accuracy: src.evaluation.metrics.classification_accuracy
+    analysis:
+      target: src.analysis.ModelAnalyzer
+      parameters:
+        num_classes: 10
+        histogram_bins: 32
+        max_samples_per_tensor: 2048
+        activation_module_types:
+        - Conv2d
+        - Linear
+        - BasicBlock
+        class_metrics: true
+        confusion_matrix: true
+        weight_distributions: true
+        gradient_distributions: true
+        gradient_norms: true
+        activation_distributions: true
+        weight_drift: true
+        residual_block_analysis: true
+        mps_memory: true
+    training:
+      epochs: 20
+      random_seed: 42
+      deterministic: true
+      checkpoint:
+        enabled: true
+        every_epochs: 1
+        monitor: validation_accuracy
+        mode: max
+    compute:
+      device: auto
+    scheduler:
+      target: torch.optim.lr_scheduler.CosineAnnealingLR
+      parameters:
+        T_max: 20
+    sweep:
+      id: mnist_resnet18_conventional_v1
+      variant_id: R003_M02_seed42
+  R004_M02_seed44:
+    id: mnist_resnet18_conventional_v1__R004_M02_seed44
+    environment: research
+    storage:
+      target: src.storage.LocalRunStorage
+      parameters:
+        root: outputs/runs
+        catalog_root: experiments
+    tracking:
+      target: src.tracking.MLflowTracker
+      parameters:
+        database: outputs/mlflow.db
+        artifact_root: outputs/mlruns
+        experiment_name: mnist_resnet18_conventional_v1
+    dataset:
+      target: src.datasets.mnist.get_mnist_loaders
+      parameters:
+        data_dir: data/raw
+        batch_size: 64
+        train_size: 55000
+        validation_size: 5000
+        sampling:
+          strategy: stratified
+          seed: 42
+        loader_seed: 44
+        num_workers: 0
+        download: true
+        normalization_mean:
+        - 0.1307
+        normalization_std:
+        - 0.3081
+    model:
+      target: src.architectures.cnn.resnet18.ResNet18
+      parameters:
+        num_classes: 10
+        input_channels: 1
+        stem_out_channels: 64
+        stem_kernel_size: 3
+        stem_stride: 1
+        stem_padding: 1
+        stem_bias: false
+        initial_pooling: none
+        global_pooling: avg
+        weight_initialization: kaiming_normal
+        classifier_initialization: pytorch_default
+    loss:
+      target: torch.nn.CrossEntropyLoss
+    optimizer:
+      target: torch.optim.AdamW
+      parameters:
+        lr: 0.001
+        weight_decay: 0.0001
+    metrics:
+      accuracy: src.evaluation.metrics.classification_accuracy
+    analysis:
+      target: src.analysis.ModelAnalyzer
+      parameters:
+        num_classes: 10
+        histogram_bins: 32
+        max_samples_per_tensor: 2048
+        activation_module_types:
+        - Conv2d
+        - Linear
+        - BasicBlock
+        class_metrics: true
+        confusion_matrix: true
+        weight_distributions: true
+        gradient_distributions: true
+        gradient_norms: true
+        activation_distributions: true
+        weight_drift: true
+        residual_block_analysis: true
+        mps_memory: true
+    training:
+      epochs: 20
+      random_seed: 44
+      deterministic: true
+      checkpoint:
+        enabled: true
+        every_epochs: 1
+        monitor: validation_accuracy
+        mode: max
+    compute:
+      device: auto
+    scheduler:
+      target: torch.optim.lr_scheduler.CosineAnnealingLR
+      parameters:
+        T_max: 20
+    sweep:
+      id: mnist_resnet18_conventional_v1
+      variant_id: R004_M02_seed44

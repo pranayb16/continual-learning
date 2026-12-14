@@ -1,0 +1,28 @@
+{
+  "run_id": "mnist_resnet18_20261213T150314Z_f55fac46",
+  "published_at": "2026-12-13T15:03:38.107726+00:00",
+  "included": [
+    "analysis/epoch_0001/analysis.json",
+    "analysis/epoch_0001/train_confusion_matrix.csv",
+    "analysis/epoch_0001/validation_confusion_matrix.csv",
+    "analysis/epoch_0002/analysis.json",
+    "analysis/epoch_0002/train_confusion_matrix.csv",
+    "analysis/epoch_0002/validation_confusion_matrix.csv",
+    "analysis/epoch_0003/analysis.json",
+    "analysis/epoch_0003/train_confusion_matrix.csv",
+    "analysis/epoch_0003/validation_confusion_matrix.csv",
+    "config.yaml",
+    "dataset_summary.json",
+    "history.csv",
+    "results.json",
+    "run.log",
+    "summary.json"
+  ],
+  "excluded": [
+    "checkpoint.pt",
+    "model.pt",
+    "model_best.pt",
+    "dataset sample indices",
+    "MLflow database and artifact copies"
+  ]
+}

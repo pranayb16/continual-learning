@@ -4,7 +4,7 @@ experiment:
   environment: exploration
   dataset:
     parameters:
-      train_size: 5000
+      train_size: 10000
       validation_size: 1000
   training:
     epochs: 5
